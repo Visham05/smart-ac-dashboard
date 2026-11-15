@@ -1,5 +1,6 @@
 ﻿
 "use client";
+import { API_BASE_URL } from "../lib/api";
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
@@ -56,7 +57,7 @@ export default function VerifyOtpPage() {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/auth/verify-otp",
+       `${API_BASE_URL}/api/auth/verify-otp`,
         {
           method: "POST",
           headers: {

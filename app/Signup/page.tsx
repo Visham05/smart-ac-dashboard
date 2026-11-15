@@ -1,5 +1,6 @@
 ﻿
 "use client";
+import { API_BASE_URL } from "../lib/api";
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
@@ -24,7 +25,7 @@ export default function SignupPage() {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/auth/register",
+        `${API_BASE_URL}/api/auth/register`,
         {
           method: "POST",
           headers: {

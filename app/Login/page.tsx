@@ -1,6 +1,12 @@
 
 "use client";
 
+import { API_BASE_URL } from "../lib/api";
+
+
+
+
+
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Leaf, Mail, Lock, ArrowRight } from "lucide-react";
@@ -20,7 +26,7 @@ export default function LoginPage() {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/auth/login",
+      `${API_BASE_URL}/api/auth/login`,
         {
           method: "POST",
           headers: {

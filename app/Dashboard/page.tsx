@@ -1,5 +1,6 @@
 
 "use client";
+import { API_BASE_URL } from "../lib/api";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -30,7 +31,7 @@ useEffect(() => {
   const verifyUser = async () => {
     try {
       const response = await fetch(
-        "http://localhost:5000/api/auth/me",
+        `${API_BASE_URL}/api/auth/me`,
         {
           method: "GET",
           credentials: "include",

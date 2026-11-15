@@ -1,5 +1,6 @@
 ﻿
 "use client";
+import { API_BASE_URL } from "../lib/api";
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
@@ -20,7 +21,7 @@ export default function ForgotPasswordPage() {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/auth/forgot-password",
+       `${API_BASE_URL}/api/auth/forgot-password`,
         {
           method: "POST",
           headers: {
