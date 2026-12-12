@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Home,
   Zap,
@@ -12,26 +12,140 @@ import {
   ChevronRight,
   CircleHelp,
   Info,
+  Save,
+  CheckCircle2,
+  IndianRupee,
 } from "lucide-react";
 
+type Settings = {
+  monthlyLimit: string;
+  minTemp: string;
+  maxTemp: string;
+  tariff: string;
+  aiEnabled: boolean;
+  notifications: boolean;
+};
+
+const DEFAULT_SETTINGS: Settings = {
+  monthlyLimit: "100",
+  minTemp: "24",
+  maxTemp: "26",
+  tariff: "8",
+  aiEnabled: true,
+  notifications: true,
+};
+
 export default function SettingsSection() {
-  const [monthlyLimit, setMonthlyLimit] = useState("100");
-  const [minTemp, setMinTemp] = useState("24");
-  const [maxTemp, setMaxTemp] = useState("26");
-  const [aiEnabled, setAiEnabled] = useState(true);
-  const [notifications, setNotifications] = useState(true);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [saved, setSaved] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("smart-ac-settings");
+      if (stored) {
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          ...JSON.parse(stored),
+        });
+      }
+    } catch {
+      setMessage("Could not load saved settings.");
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  const updateSetting = <K extends keyof Settings>(
+    key: K,
+    value: Settings[K]
+  ) => {
+    setSettings((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
+    setSaved(false);
+    setMessage("");
+  };
+
+  const saveSettings = () => {
+    const min = Number(settings.minTemp);
+    const max = Number(settings.maxTemp);
+    const limit = Number(settings.monthlyLimit);
+    const rate = Number(settings.tariff);
+
+    if (!Number.isFinite(limit) || limit <= 0) {
+      setMessage("Monthly energy limit must be greater than zero.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(min) ||
+      !Number.isFinite(max) ||
+      min < 16 ||
+      max > 30 ||
+      min > max
+    ) {
+      setMessage("Enter a valid temperature range between 16°C and 30°C.");
+      return;
+    }
+
+    if (!Number.isFinite(rate) || rate < 0) {
+      setMessage("Enter a valid electricity tariff.");
+      return;
+    }
+
+    try {
+      localStorage.setItem("smart-ac-settings", JSON.stringify(settings));
+      setSaved(true);
+      setMessage("Your settings have been saved successfully.");
+    } catch {
+      setMessage("Unable to save settings in this browser.");
+    }
+  };
 
   const toggleClass = (enabled: boolean) =>
     `relative h-6 w-11 rounded-full transition ${
       enabled ? "bg-blue-600" : "bg-slate-300"
     }`;
 
+  const Toggle = ({
+    enabled,
+    onChange,
+  }: {
+    enabled: boolean;
+    onChange: (value: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      onClick={() => onChange(!enabled)}
+      className={toggleClass(enabled)}
+    >
+      <span
+        className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
+          enabled ? "left-6" : "left-1"
+        }`}
+      />
+    </button>
+  );
+
+  if (!loaded) {
+    return (
+      <div className="rounded-2xl border bg-white p-6 text-sm text-slate-500">
+        Loading settings...
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold text-[#061A3A]">Settings</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Customize your limits, comfort preferences and device settings.
+          Customize your energy budget, comfort preferences and AC settings.
         </p>
       </div>
 
@@ -43,20 +157,24 @@ export default function SettingsSection() {
           </div>
           <div className="flex-1">
             <h2 className="font-semibold text-[#061A3A]">Home</h2>
-            <p className="text-xs text-slate-500">Smart AC System</p>
+            <p className="text-xs text-slate-500">Smart AC Energy Optimization</p>
           </div>
-          <ChevronRight className="h-5 w-5 text-slate-400" />
+          <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-700">
+            Connected
+          </span>
         </div>
       </section>
 
-      {/* Monthly limit */}
+      {/* Monthly budget */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-3">
           <Zap className="h-5 w-5 text-blue-600" />
           <div>
-            <h2 className="font-semibold text-[#061A3A]">Monthly Energy Limit</h2>
+            <h2 className="font-semibold text-[#061A3A]">
+              Monthly Energy Budget
+            </h2>
             <p className="text-xs text-slate-500">
-              Set your monthly electricity budget
+              Set your monthly electricity consumption limit.
             </p>
           </div>
         </div>
@@ -65,15 +183,45 @@ export default function SettingsSection() {
           <input
             type="number"
             min="1"
-            value={monthlyLimit}
-            onChange={(e) => setMonthlyLimit(e.target.value)}
+            value={settings.monthlyLimit}
+            onChange={(e) => updateSetting("monthlyLimit", e.target.value)}
             className="w-28 rounded-lg border border-slate-200 px-3 py-2 text-lg font-semibold text-[#061A3A] outline-none focus:border-blue-500"
           />
           <span className="text-sm text-slate-500">kWh / month</span>
         </div>
       </section>
 
-      {/* Comfort range */}
+      {/* Electricity tariff */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <IndianRupee className="h-5 w-5 text-blue-600" />
+          <div>
+            <h2 className="font-semibold text-[#061A3A]">
+              Electricity Tariff
+            </h2>
+            <p className="text-xs text-slate-500">
+              Estimated electricity cost per unit.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex max-w-xs items-center gap-2">
+          <span className="text-lg font-semibold">₹</span>
+          <input
+            type="number"
+            min="0"
+            step="0.1"
+            value={settings.tariff}
+            onChange={(e) => updateSetting("tariff", e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-base font-semibold outline-none focus:border-blue-500"
+          />
+          <span className="whitespace-nowrap text-sm text-slate-500">
+            / kWh
+          </span>
+        </div>
+      </section>
+
+      {/* Temperature range */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-3">
           <Thermometer className="h-5 w-5 text-blue-600" />
@@ -82,7 +230,7 @@ export default function SettingsSection() {
               Comfort Temperature Range
             </h2>
             <p className="text-xs text-slate-500">
-              Preferred temperature for AI optimization
+              Your preferred indoor temperature range.
             </p>
           </div>
         </div>
@@ -94,48 +242,40 @@ export default function SettingsSection() {
               type="number"
               min="16"
               max="30"
-              value={minTemp}
-              onChange={(e) => setMinTemp(e.target.value)}
+              value={settings.minTemp}
+              onChange={(e) => updateSetting("minTemp", e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-base font-semibold text-[#061A3A]"
             />
           </label>
+
           <label className="text-xs text-slate-500">
             Maximum (°C)
             <input
               type="number"
               min="16"
               max="30"
-              value={maxTemp}
-              onChange={(e) => setMaxTemp(e.target.value)}
+              value={settings.maxTemp}
+              onChange={(e) => updateSetting("maxTemp", e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-base font-semibold text-[#061A3A]"
             />
           </label>
         </div>
       </section>
 
-      {/* AI Mode */}
+      {/* AI mode */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-3">
           <Brain className="h-5 w-5 text-blue-600" />
           <div className="flex-1">
-            <h2 className="font-semibold text-[#061A3A]">AI Mode</h2>
+            <h2 className="font-semibold text-[#061A3A]">AI Adaptive Mode</h2>
             <p className="text-xs text-slate-500">
-              Allow AI to optimize AC settings
+              Enable automatic adaptive AC control.
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={aiEnabled}
-            onClick={() => setAiEnabled(!aiEnabled)}
-            className={toggleClass(aiEnabled)}
-          >
-            <span
-              className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
-                aiEnabled ? "left-6" : "left-1"
-              }`}
-            />
-          </button>
+          <Toggle
+            enabled={settings.aiEnabled}
+            onChange={(value) => updateSetting("aiEnabled", value)}
+          />
         </div>
       </section>
 
@@ -146,39 +286,41 @@ export default function SettingsSection() {
           <div className="flex-1">
             <h2 className="font-semibold text-[#061A3A]">Notifications</h2>
             <p className="text-xs text-slate-500">
-              Alerts and energy recommendations
+              Energy alerts and recommendations preferences.
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={notifications}
-            onClick={() => setNotifications(!notifications)}
-            className={toggleClass(notifications)}
-          >
-            <span
-              className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
-                notifications ? "left-6" : "left-1"
-              }`}
-            />
-          </button>
+          <Toggle
+            enabled={settings.notifications}
+            onChange={(value) => updateSetting("notifications", value)}
+          />
         </div>
       </section>
 
       {/* Other settings */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {[
-          { title: "Device Settings", subtitle: "Manage connected AC devices", icon: Smartphone },
-          { title: "Help & Support", subtitle: "Get help with your system", icon: CircleHelp },
-          { title: "About", subtitle: "Smart AC Energy Optimization", icon: Info },
+          {
+            title: "Device Settings",
+            subtitle: "Manage connected AC devices",
+            icon: Smartphone,
+          },
+          {
+            title: "Help & Support",
+            subtitle: "Get help with your system",
+            icon: CircleHelp,
+          },
+          {
+            title: "About",
+            subtitle: "Smart AC Energy Optimization",
+            icon: Info,
+          },
         ].map((item, index) => {
           const Icon = item.icon;
+
           return (
-            <button
-              type="button"
+            <div
               key={item.title}
-              onClick={() => alert(`${item.title} will be available soon.`)}
-              className={`flex w-full items-center gap-3 p-4 text-left ${
+              className={`flex items-center gap-3 p-4 ${
                 index !== 2 ? "border-b border-slate-100" : ""
               }`}
             >
@@ -190,13 +332,41 @@ export default function SettingsSection() {
                 <p className="text-xs text-slate-500">{item.subtitle}</p>
               </div>
               <ChevronRight className="h-5 w-5 text-slate-400" />
-            </button>
+            </div>
           );
         })}
       </section>
 
+      {/* Save */}
+      <button
+        type="button"
+        onClick={saveSettings}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#061A3A] px-5 py-3 font-semibold text-white transition hover:bg-blue-900"
+      >
+        {saved ? (
+          <CheckCircle2 className="h-5 w-5" />
+        ) : (
+          <Save className="h-5 w-5" />
+        )}
+        {saved ? "Settings Saved" : "Save Settings"}
+      </button>
+
+      {message && (
+        <p
+          role="status"
+          className={`rounded-lg p-3 text-center text-sm ${
+            saved
+              ? "bg-emerald-50 text-emerald-700"
+              : "bg-amber-50 text-amber-700"
+          }`}
+        >
+          {message}
+        </p>
+      )}
+
       <p className="text-center text-xs text-slate-400">
-        Settings currently apply within this dashboard session.
+        Settings are currently stored in this browser. They are not yet synced
+        across devices or connected to the backend control API.
       </p>
     </div>
   );
