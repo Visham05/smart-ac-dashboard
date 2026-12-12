@@ -30,6 +30,7 @@ import {
 
 type SensorData = {
   roomTemp: number;
+  outdoorTemp: number;
   humidity: number;
   occupancy: boolean;
   compressor: boolean;
@@ -38,14 +39,66 @@ type SensorData = {
   mode: string;
 };
 
+type DeviceReading = {
+  device_id: string;
+  source: string;
+  timestamp: string;
+  sensors: {
+    indoor_temperature_c: number;
+    outdoor_temperature_c: number | null;
+    humidity_percent: number;
+    occupancy: boolean;
+  };
+  electrical: {
+    voltage_v: number;
+    current_a: number;
+    power_factor: number;
+    power_kw: number;
+    energy_kwh: number;
+  };
+  ac: {
+    status: string;
+    mode: string;
+    setpoint_c: number;
+  };
+};
+
+type VirtualSensorData = {
+  source: string;
+  timestamp: number;
+  ac_status: string;
+  voltage_v: number;
+  current_a: number;
+  power_factor: number;
+  power_kw: number;
+  energy_kwh: number;
+  indoor_temp: number;
+  outdoor_temp: number;
+  humidity: number;
+  setpoint: number;
+};
+
+const DEVICE_ID = "ESP32_AC_001";
+
+const ML_API_BASE_URL = (
+  process.env.NEXT_PUBLIC_ML_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState("Overview");
 
   const [connected, setConnected] = useState(false);
+  const [device, setDevice] = useState<DeviceReading | null>(null);
+
+  const [mlSensor, setMlSensor] = useState<VirtualSensorData | null>(null);
+  const [mlConnected, setMlConnected] = useState(false);
+  const [mlSensorError, setMlSensorError] = useState("");
+
   const [temperature, setTemperature] = useState(24);
 
   const [sensorData, setSensorData] = useState<SensorData>({
     roomTemp: 30,
+    outdoorTemp: 34,
     humidity: 65,
     occupancy: true,
     compressor: false,
@@ -71,14 +124,11 @@ export default function DashboardPage() {
 
     const verifyUser = async () => {
       try {
-        const response = await fetch(
-          `${API_BASE_URL}/api/auth/me`,
-          {
-            method: "GET",
-            credentials: "include",
-            cache: "no-store",
-          }
-        );
+        const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+        });
 
         if (response.status === 401) {
           window.location.replace("/Login");
@@ -116,11 +166,11 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Fetch live virtual ESP32 data
+  // Fetch live device readings from Node.js backend
   useEffect(() => {
     let isMounted = true;
 
-    const fetchSensorData = async () => {
+    const fetchDeviceData = async () => {
       try {
         const response = await fetch(
           `${API_BASE_URL}/api/simulation/live`,
@@ -138,45 +188,52 @@ export default function DashboardPage() {
 
         const data = await response.json();
 
-        if (!response.ok || !data.success) {
+        if (!response.ok || !data.success || !data.device) {
           throw new Error(
-            data.message || "Unable to fetch simulator data"
+            data.message || "Unable to fetch device readings"
           );
         }
 
+        const reading: DeviceReading = data.device;
+
         if (isMounted) {
+          setDevice(reading);
           setConnected(true);
           setSimulatorError("");
 
           setSensorData({
-            roomTemp: data.sensors.temperature_c,
-            humidity: data.sensors.humidity_percent,
-            occupancy: data.sensors.occupancy,
-            compressor: data.ac.compressor_on,
-            power: data.ac.power_kw,
-            energy: data.ac.energy_kwh,
-            mode: data.ac.mode,
+            roomTemp: Number(reading.sensors.indoor_temperature_c),
+            outdoorTemp: Number(
+              reading.sensors.outdoor_temperature_c ?? 34
+            ),
+            humidity: Number(reading.sensors.humidity_percent),
+            occupancy: Boolean(reading.sensors.occupancy),
+            compressor: reading.ac.status === "ON",
+            power: Number(reading.electrical.power_kw),
+            energy: Number(reading.electrical.energy_kwh),
+            mode: reading.ac.mode,
           });
 
-          setTemperature(data.ac.setpoint_c);
+          setTemperature(Number(reading.ac.setpoint_c));
         }
       } catch (error) {
-        console.error("Simulator connection error:", error);
+        console.error("Device connection error:", error);
 
         if (isMounted) {
           setConnected(false);
+          setDevice(null);
           setSimulatorError(
             error instanceof Error
               ? error.message
-              : "Simulator connection failed"
+              : "Device connection failed"
           );
         }
       }
     };
 
-    fetchSensorData();
+    fetchDeviceData();
 
-    const interval = setInterval(fetchSensorData, 3000);
+    const interval = setInterval(fetchDeviceData, 3000);
 
     return () => {
       isMounted = false;
@@ -184,7 +241,53 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Update AC temperature through backend
+  // Fetch live readings from separate FastAPI virtual sensor
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchMLSensor = async () => {
+      try {
+        const response = await fetch(`${ML_API_BASE_URL}/sensor/live`, {
+          method: "GET",
+          cache: "no-store",
+        });
+
+        if (!response.ok) {
+          throw new Error(`FastAPI sensor returned HTTP ${response.status}`);
+        }
+
+        const data: VirtualSensorData = await response.json();
+
+        if (isMounted) {
+          setMlSensor(data);
+          setMlConnected(true);
+          setMlSensorError("");
+        }
+      } catch (error) {
+        console.error("FastAPI virtual sensor connection error:", error);
+
+        if (isMounted) {
+          setMlConnected(false);
+          setMlSensorError(
+            error instanceof Error
+              ? error.message
+              : "Unable to connect to FastAPI virtual sensor"
+          );
+        }
+      }
+    };
+
+    fetchMLSensor();
+
+    const interval = setInterval(fetchMLSensor, 3000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Update AC temperature through the existing simulator endpoint
   const updateTemperature = async (newTemperature: number) => {
     if (newTemperature < 18 || newTemperature > 30) {
       return;
@@ -209,9 +312,7 @@ export default function DashboardPage() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Temperature update failed"
-        );
+        throw new Error(data.message || "Temperature update failed");
       }
 
       setTemperature(data.setpoint_c);
@@ -265,7 +366,6 @@ export default function DashboardPage() {
     }
   };
 
-  // Dashboard navigation tabs
   const tabs = [
     { name: "Overview", icon: House },
     { name: "Analytics", icon: ChartNoAxesColumn },
@@ -311,10 +411,8 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
-
       {/* Header */}
       <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 bg-[#061A3A] px-4 py-4 text-white shadow-lg sm:px-7">
-
         <Link href="/" className="flex items-center gap-2">
           <span className="rounded-full bg-emerald-100 p-2 text-emerald-700">
             <Leaf size={23} />
@@ -361,11 +459,9 @@ export default function DashboardPage() {
 
       {/* Main Dashboard Content */}
       <div className="mx-auto max-w-7xl space-y-6 p-4 pb-28 sm:p-7">
-
         {/* OVERVIEW PAGE */}
         {activeTab === "Overview" && (
           <div className="space-y-6">
-
             {/* Welcome */}
             <section className="flex flex-wrap items-center justify-between gap-4">
               <div>
@@ -383,26 +479,25 @@ export default function DashboardPage() {
               </div>
 
               <span className="rounded-full bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-700">
-                Virtual ESP32 Simulation
+                Device: {DEVICE_ID}
               </span>
             </section>
 
             {/* Device Connection */}
             <section className="rounded-3xl bg-[#061A3A] p-5 text-white shadow-sm sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-4">
-
                 <div className="flex items-center gap-3">
                   <div className="rounded-2xl bg-white/10 p-3">
                     <PlugZap size={28} className="text-cyan-300" />
                   </div>
 
                   <div>
-                    <h2 className="font-bold">Virtual AC Device</h2>
+                    <h2 className="font-bold">AC Device Connection</h2>
 
                     <p className="mt-1 text-sm text-slate-300">
                       {connected
-                        ? "Simulator connected successfully"
-                        : "Simulator disconnected"}
+                        ? `Device ${DEVICE_ID} connected successfully`
+                        : "Waiting for device readings"}
                     </p>
                   </div>
                 </div>
@@ -420,15 +515,21 @@ export default function DashboardPage() {
 
               <p className="mt-5 text-xs text-slate-300">
                 {connected
-                  ? "Live simulated readings are being received from your backend."
-                  : simulatorError || "Waiting for the virtual ESP32 simulator. Make sure your backend is running."}
+                  ? `Receiving device readings. Source: ${device?.source || "unknown"}.`
+                  : simulatorError ||
+                    "Waiting for device data. Ensure the backend is running and a reading has been sent."}
               </p>
+
+              {device && (
+                <p className="mt-2 text-xs text-slate-400">
+                  Last reading: {new Date(device.timestamp).toLocaleString()}
+                </p>
+              )}
             </section>
 
             {/* AC Status */}
             <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-4">
-
                 <div className="flex items-center gap-3">
                   <div
                     className={`rounded-full p-4 ${
@@ -442,7 +543,7 @@ export default function DashboardPage() {
 
                   <div>
                     <h2 className="font-bold">
-                      Compressor is {sensorData.compressor ? "ON" : "OFF"}
+                      AC is {sensorData.compressor ? "ON" : "OFF"}
                     </h2>
 
                     <p className="text-sm text-slate-500">
@@ -463,7 +564,6 @@ export default function DashboardPage() {
               </div>
 
               <div className="mt-6 grid gap-4 sm:grid-cols-2">
-
                 {/* AC Temperature */}
                 <div className="rounded-2xl bg-sky-50 p-5">
                   <div className="flex items-center gap-2 text-sky-700">
@@ -514,7 +614,7 @@ export default function DashboardPage() {
                   </p>
 
                   <p className="mt-3 text-xs text-slate-500">
-                    Virtual ESP32 sensor reading
+                    Latest device sensor reading
                   </p>
                 </div>
               </div>
@@ -527,8 +627,9 @@ export default function DashboardPage() {
                   <h2 className="text-lg font-bold text-[#061A3A]">
                     Room Occupancy
                   </h2>
+
                   <p className="mt-1 text-sm text-slate-500">
-                    Simulate whether someone is inside the room.
+                    Current occupancy reported by the device.
                   </p>
                 </div>
 
@@ -553,9 +654,7 @@ export default function DashboardPage() {
                   }
                   className="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {occupancyLoading
-                    ? "Updating..."
-                    : "Room Occupied"}
+                  {occupancyLoading ? "Updating..." : "Room Occupied"}
                 </button>
 
                 <button
@@ -567,9 +666,7 @@ export default function DashboardPage() {
                   }
                   className="rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {occupancyLoading
-                    ? "Updating..."
-                    : "Room Empty"}
+                  {occupancyLoading ? "Updating..." : "Room Empty"}
                 </button>
               </div>
 
@@ -584,22 +681,25 @@ export default function DashboardPage() {
 
             {/* Environment */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Sun className="text-amber-500" size={23} />
                 <p className="mt-3 text-sm text-slate-500">Outdoor</p>
-                <p className="mt-1 text-2xl font-bold">34°C</p>
-                <p className="mt-2 text-xs text-slate-400">Sample data</p>
+                <p className="mt-1 text-2xl font-bold">
+                  {sensorData.outdoorTemp.toFixed(1)}°C
+                </p>
+                <p className="mt-2 text-xs text-slate-400">
+                  Device reading
+                </p>
               </div>
 
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Droplets className="text-sky-500" size={23} />
                 <p className="mt-3 text-sm text-slate-500">Humidity</p>
                 <p className="mt-1 text-2xl font-bold">
-                  {sensorData.humidity}%
+                  {sensorData.humidity.toFixed(1)}%
                 </p>
                 <p className="mt-2 text-xs text-slate-400">
-                  Simulated sensor reading
+                  Device reading
                 </p>
               </div>
 
@@ -610,20 +710,126 @@ export default function DashboardPage() {
                   {sensorData.occupancy ? "Occupied" : "Empty"}
                 </p>
                 <p className="mt-2 text-xs text-slate-400">
-                  Simulated sensor reading
+                  Device reading
                 </p>
               </div>
             </section>
 
+            {/* FastAPI Virtual Electrical Sensor */}
+            <section className="rounded-3xl border border-cyan-100 bg-white p-5 shadow-sm sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-[#061A3A]">
+                    Virtual Electrical Sensor
+                  </h2>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    Live readings from the FastAPI simulator
+                  </p>
+                </div>
+
+                <span
+                  className={`rounded-full px-3 py-2 text-xs font-bold ${
+                    mlConnected
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-rose-100 text-rose-700"
+                  }`}
+                >
+                  {mlConnected ? "FASTAPI CONNECTED" : "FASTAPI OFFLINE"}
+                </span>
+              </div>
+
+              {mlSensor ? (
+                <>
+                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-xs text-slate-500">Voltage</p>
+                      <p className="mt-2 text-2xl font-bold">
+                        {mlSensor.voltage_v.toFixed(1)} V
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-xs text-slate-500">Current</p>
+                      <p className="mt-2 text-2xl font-bold">
+                        {mlSensor.current_a.toFixed(2)} A
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-xs text-slate-500">Power</p>
+                      <p className="mt-2 text-2xl font-bold">
+                        {mlSensor.power_kw.toFixed(3)} kW
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-xs text-slate-500">Energy</p>
+                      <p className="mt-2 text-2xl font-bold">
+                        {mlSensor.energy_kwh.toFixed(4)} kWh
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-xl bg-sky-50 p-3">
+                      <p className="text-xs text-sky-700">
+                        Indoor temperature
+                      </p>
+                      <p className="mt-1 text-lg font-bold text-sky-900">
+                        {mlSensor.indoor_temp.toFixed(1)}°C
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-amber-50 p-3">
+                      <p className="text-xs text-amber-700">
+                        Outdoor temperature
+                      </p>
+                      <p className="mt-1 text-lg font-bold text-amber-900">
+                        {mlSensor.outdoor_temp.toFixed(1)}°C
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-cyan-50 p-3">
+                      <p className="text-xs text-cyan-700">Humidity</p>
+                      <p className="mt-1 text-lg font-bold text-cyan-900">
+                        {mlSensor.humidity.toFixed(1)}%
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-emerald-50 p-3">
+                      <p className="text-xs text-emerald-700">AC status</p>
+                      <p className="mt-1 text-lg font-bold text-emerald-900">
+                        {mlSensor.ac_status}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="mt-4 text-xs text-slate-400">
+                    Power factor: {mlSensor.power_factor.toFixed(2)} ·
+                    Setpoint: {mlSensor.setpoint.toFixed(1)}°C · Updates
+                    every 3 seconds
+                  </p>
+                </>
+              ) : (
+                <p className="mt-5 rounded-xl bg-rose-50 p-4 text-sm text-rose-700">
+                  {mlSensorError ||
+                    "Waiting for FastAPI sensor readings. Ensure the ML service is running on port 8000."}
+                </p>
+              )}
+
+              <p className="mt-3 text-xs text-slate-400">
+                Demonstration data generated by a software simulator; not
+                measured from physical AC hardware.
+              </p>
+            </section>
+
             {/* Energy Usage */}
             <section className="grid gap-4 md:grid-cols-2">
-
               <div className="rounded-3xl border bg-white p-5 shadow-sm sm:p-6">
                 <div className="flex items-center gap-2">
                   <Zap size={22} className="text-sky-600" />
-                  <h2 className="font-bold">
-                    Simulator Energy Usage
-                  </h2>
+                  <h2 className="font-bold">Device Energy Usage</h2>
                 </div>
 
                 <p className="mt-5 text-4xl font-bold">
@@ -639,7 +845,8 @@ export default function DashboardPage() {
                 </span>
 
                 <p className="mt-3 text-xs text-slate-400">
-                  Simulated energy. Estimated cost assumes ₹8 per unit. Energy counter resets when the backend restarts.
+                  Device-reported energy. Estimated cost assumes ₹8 per
+                  unit.
                 </p>
               </div>
 
@@ -660,7 +867,7 @@ export default function DashboardPage() {
                 </div>
 
                 <p className="mt-3 text-xs text-slate-400">
-                  Sample monthly budget. Not connected to simulator energy yet.
+                  Sample monthly budget. Not connected to device energy yet.
                 </p>
               </div>
             </section>
@@ -676,11 +883,13 @@ export default function DashboardPage() {
               </div>
 
               <p className="mt-3 text-sm leading-6 text-slate-700">
-                Try setting your AC to 25°C to balance cooling comfort and energy consumption.
+                Try setting your AC to 25°C to balance cooling comfort and
+                energy consumption.
               </p>
 
               <p className="mt-3 text-xs text-slate-500">
-                Example recommendation only. Intelligent AI control is not connected yet.
+                Example recommendation only. Intelligent AI control is not
+                connected yet.
               </p>
 
               <button
@@ -705,7 +914,6 @@ export default function DashboardPage() {
 
         {/* SETTINGS PAGE */}
         {activeTab === "Settings" && <SettingsSection />}
-
       </div>
 
       {/* Mobile Navigation */}
@@ -725,7 +933,6 @@ export default function DashboardPage() {
           </button>
         ))}
       </nav>
-
     </main>
   );
 }

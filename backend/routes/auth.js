@@ -158,8 +158,11 @@ router.post("/login", async (req, res) => {
 
         if (result.rows.length === 0) {
             return res.status(401).json({
+               
                 success: false,
+                
                 message: "Invalid email or password"
+              
             });
         }
 
