@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import ControlSection from "./ControlSection";
 import SavingsSection from "./SavingsSection";
 import SettingsSection from "./SettingsSection";
+import { useEnergyRecommendations } from "./useEnergyRecommendations";
 
 import {
   Leaf,
@@ -103,12 +104,13 @@ export default function DashboardPage() {
 
   const [temperature, setTemperature] = useState(24);
 
-  // Live Delhi outdoor weather
+  // Shared preferences and budget-aware recommendation.
+  const energy = useEnergyRecommendations(temperature);
+
+  // Live Delhi outdoor weather.
   const [liveOutdoorTemp, setLiveOutdoorTemp] = useState<number | null>(null);
   const [liveOutdoorHumidity, setLiveOutdoorHumidity] = useState<number | null>(null);
-  const [weatherStatus, setWeatherStatus] = useState(
-    "Loading live weather..."
-  );
+  const [weatherStatus, setWeatherStatus] = useState("Loading live weather...");
   const [weatherUpdatedAt, setWeatherUpdatedAt] = useState("");
 
   const [sensorData, setSensorData] = useState<SensorData>({
@@ -133,7 +135,7 @@ export default function DashboardPage() {
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState("");
 
-  // Verify logged-in user
+  // Verify logged-in user.
   useEffect(() => {
     let isMounted = true;
 
@@ -156,9 +158,7 @@ export default function DashboardPage() {
           throw new Error(data.message || "Unable to verify user");
         }
 
-        if (isMounted) {
-          setUser(data.user);
-        }
+        if (isMounted) setUser(data.user);
       } catch (error) {
         if (isMounted) {
           setAuthError(
@@ -168,20 +168,18 @@ export default function DashboardPage() {
           );
         }
       } finally {
-        if (isMounted) {
-          setAuthLoading(false);
-        }
+        if (isMounted) setAuthLoading(false);
       }
     };
 
-    verifyUser();
+    void verifyUser();
 
     return () => {
       isMounted = false;
     };
   }, []);
 
-  // Fetch device readings from Node.js backend
+  // Fetch virtual AC readings from Node.js backend.
   useEffect(() => {
     let isMounted = true;
 
@@ -204,33 +202,29 @@ export default function DashboardPage() {
         const data = await response.json();
 
         if (!response.ok || !data.success || !data.device) {
-          throw new Error(
-            data.message || "Unable to fetch device readings"
-          );
+          throw new Error(data.message || "Unable to fetch device readings");
         }
 
         const reading: DeviceReading = data.device;
 
-        if (isMounted) {
-          setDevice(reading);
-          setConnected(true);
-          setSimulatorError("");
+        if (!isMounted) return;
 
-          setSensorData({
-            roomTemp: Number(reading.sensors.indoor_temperature_c),
-            outdoorTemp: Number(
-              reading.sensors.outdoor_temperature_c ?? 34
-            ),
-            humidity: Number(reading.sensors.humidity_percent),
-            occupancy: Boolean(reading.sensors.occupancy),
-            compressor: reading.ac.status === "ON",
-            power: Number(reading.electrical.power_kw),
-            energy: Number(reading.electrical.energy_kwh),
-            mode: reading.ac.mode,
-          });
+        setDevice(reading);
+        setConnected(true);
+        setSimulatorError("");
 
-          setTemperature(Number(reading.ac.setpoint_c));
-        }
+        setSensorData({
+          roomTemp: Number(reading.sensors.indoor_temperature_c),
+          outdoorTemp: Number(reading.sensors.outdoor_temperature_c ?? 34),
+          humidity: Number(reading.sensors.humidity_percent),
+          occupancy: Boolean(reading.sensors.occupancy),
+          compressor: reading.ac.status === "ON",
+          power: Number(reading.electrical.power_kw),
+          energy: Number(reading.electrical.energy_kwh),
+          mode: reading.ac.mode,
+        });
+
+        setTemperature(Number(reading.ac.setpoint_c));
       } catch (error) {
         console.error("Device connection error:", error);
 
@@ -246,17 +240,17 @@ export default function DashboardPage() {
       }
     };
 
-    fetchDeviceData();
+    void fetchDeviceData();
 
-    const interval = setInterval(fetchDeviceData, 3000);
+    const interval = window.setInterval(fetchDeviceData, 3000);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      window.clearInterval(interval);
     };
   }, []);
 
-  // Fetch live outdoor temperature and humidity for Delhi
+  // Fetch live outdoor temperature and humidity for Delhi.
   useEffect(() => {
     let isMounted = true;
 
@@ -265,9 +259,7 @@ export default function DashboardPage() {
         const url =
           "https://api.open-meteo.com/v1/forecast?latitude=28.6139&longitude=77.2090&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FKolkata";
 
-        const response = await fetch(url, {
-          cache: "no-store",
-        });
+        const response = await fetch(url, { cache: "no-store" });
 
         if (!response.ok) {
           throw new Error("Weather service unavailable");
@@ -278,10 +270,7 @@ export default function DashboardPage() {
         const temp = Number(data.current?.temperature_2m);
         const humidity = Number(data.current?.relative_humidity_2m);
 
-        if (
-          !Number.isFinite(temp) ||
-          !Number.isFinite(humidity)
-        ) {
+        if (!Number.isFinite(temp) || !Number.isFinite(humidity)) {
           throw new Error("Invalid weather readings");
         }
 
@@ -294,26 +283,21 @@ export default function DashboardPage() {
       } catch (error) {
         console.error("Outdoor weather error:", error);
 
-        if (isMounted) {
-          setWeatherStatus("Weather unavailable");
-        }
+        if (isMounted) setWeatherStatus("Weather unavailable");
       }
     };
 
-    fetchOutdoorWeather();
+    void fetchOutdoorWeather();
 
-    const interval = setInterval(
-      fetchOutdoorWeather,
-      5 * 60 * 1000
-    );
+    const interval = window.setInterval(fetchOutdoorWeather, 5 * 60 * 1000);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      window.clearInterval(interval);
     };
   }, []);
 
-  // Fetch readings from separate FastAPI virtual sensor
+  // Fetch readings from separate FastAPI virtual sensor.
   useEffect(() => {
     let isMounted = true;
 
@@ -349,19 +333,23 @@ export default function DashboardPage() {
       }
     };
 
-    fetchMLSensor();
+    void fetchMLSensor();
 
-    const interval = setInterval(fetchMLSensor, 3000);
+    const interval = window.setInterval(fetchMLSensor, 3000);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      window.clearInterval(interval);
     };
   }, []);
 
-  // Update AC temperature
+  // Apply a recommended or manually selected temperature.
   const updateTemperature = async (newTemperature: number) => {
-    if (newTemperature < 18 || newTemperature > 30) {
+    if (
+      newTemperature < 18 ||
+      newTemperature > 30 ||
+      !Number.isFinite(newTemperature)
+    ) {
       return;
     }
 
@@ -371,9 +359,7 @@ export default function DashboardPage() {
         {
           method: "POST",
           credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             mode: sensorData.mode,
             setpoint: newTemperature,
@@ -387,14 +373,14 @@ export default function DashboardPage() {
         throw new Error(data.message || "Temperature update failed");
       }
 
-      setTemperature(data.setpoint_c);
+      setTemperature(Number(data.setpoint_c));
     } catch (error) {
       console.error("AC temperature update error:", error);
       alert("Could not update AC temperature. Please try again.");
     }
   };
 
-  // Update simulated room occupancy
+  // Update simulated room occupancy.
   const updateOccupancy = async (occupied: boolean) => {
     if (!connected || occupancyLoading) return;
 
@@ -406,21 +392,15 @@ export default function DashboardPage() {
         {
           method: "POST",
           credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            occupancy: occupied,
-          }),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ occupancy: occupied }),
         }
       );
 
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Could not update room occupancy"
-        );
+        throw new Error(data.message || "Could not update room occupancy");
       }
 
       setSensorData((previous) => ({
@@ -429,7 +409,7 @@ export default function DashboardPage() {
         mode: data.mode,
       }));
 
-      setTemperature(data.setpoint_c);
+      setTemperature(Number(data.setpoint_c));
     } catch (error) {
       console.error("Occupancy update error:", error);
       alert("Could not update room occupancy. Please try again.");
@@ -446,7 +426,6 @@ export default function DashboardPage() {
     { name: "Settings", icon: Settings },
   ];
 
-  // Authentication loading screen
   if (authLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50">
@@ -457,7 +436,6 @@ export default function DashboardPage() {
     );
   }
 
-  // Authentication error screen
   if (authError || !user) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
@@ -483,7 +461,6 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header */}
       <header className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-3 bg-[#061A3A] px-4 py-4 text-white shadow-lg sm:px-7">
         <Link href="/" className="flex items-center gap-2">
           <span className="rounded-full bg-emerald-100 p-2 text-emerald-700">
@@ -498,7 +475,6 @@ export default function DashboardPage() {
           </span>
         </Link>
 
-        {/* Desktop Navigation */}
         <nav className="hidden items-center gap-1 lg:flex">
           {tabs.map(({ name, icon: Icon }) => (
             <button
@@ -529,9 +505,7 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      {/* Main Dashboard Content */}
       <div className="mx-auto max-w-7xl space-y-6 p-4 pb-28 sm:p-7">
-        {/* OVERVIEW PAGE */}
         {activeTab === "Overview" && (
           <div className="space-y-6">
             {/* Welcome */}
@@ -565,7 +539,6 @@ export default function DashboardPage() {
 
                   <div>
                     <h2 className="font-bold">AC Device Connection</h2>
-
                     <p className="mt-1 text-sm text-slate-300">
                       {connected
                         ? `Device ${DEVICE_ID} connected successfully`
@@ -617,7 +590,6 @@ export default function DashboardPage() {
                     <h2 className="font-bold">
                       AC is {sensorData.compressor ? "ON" : "OFF"}
                     </h2>
-
                     <p className="text-sm text-slate-500">
                       Operating mode: {sensorData.mode}
                     </p>
@@ -636,13 +608,10 @@ export default function DashboardPage() {
               </div>
 
               <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                {/* AC Temperature */}
                 <div className="rounded-2xl bg-sky-50 p-5">
                   <div className="flex items-center gap-2 text-sky-700">
                     <Thermometer size={20} />
-                    <p className="text-sm font-medium">
-                      AC Set Temperature
-                    </p>
+                    <p className="text-sm font-medium">AC Set Temperature</p>
                   </div>
 
                   <p className="mt-3 text-4xl font-bold">
@@ -672,13 +641,10 @@ export default function DashboardPage() {
                   </p>
                 </div>
 
-                {/* Indoor Temperature */}
                 <div className="rounded-2xl bg-slate-50 p-5">
                   <div className="flex items-center gap-2 text-slate-600">
                     <Wind size={20} />
-                    <p className="text-sm font-medium">
-                      Indoor Temperature
-                    </p>
+                    <p className="text-sm font-medium">Indoor Temperature</p>
                   </div>
 
                   <p className="mt-3 text-4xl font-bold">
@@ -686,20 +652,19 @@ export default function DashboardPage() {
                   </p>
 
                   <p className="mt-3 text-xs text-slate-500">
-                    Simulated indoor sensor reading
+                    Current simulator/device reading
                   </p>
                 </div>
               </div>
             </section>
 
-            {/* ROOM OCCUPANCY CONTROL */}
+            {/* Room Occupancy */}
             <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold text-[#061A3A]">
                     Room Occupancy
                   </h2>
-
                   <p className="mt-1 text-sm text-slate-500">
                     Current occupancy reported by the device.
                   </p>
@@ -720,9 +685,7 @@ export default function DashboardPage() {
                 <button
                   onClick={() => updateOccupancy(true)}
                   disabled={
-                    !connected ||
-                    occupancyLoading ||
-                    sensorData.occupancy
+                    !connected || occupancyLoading || sensorData.occupancy
                   }
                   className="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -732,9 +695,7 @@ export default function DashboardPage() {
                 <button
                   onClick={() => updateOccupancy(false)}
                   disabled={
-                    !connected ||
-                    occupancyLoading ||
-                    !sensorData.occupancy
+                    !connected || occupancyLoading || !sensorData.occupancy
                   }
                   className="rounded-xl bg-amber-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -753,18 +714,14 @@ export default function DashboardPage() {
 
             {/* Environment */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {/* Outdoor Temperature */}
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Sun className="text-amber-500" size={23} />
-
                 <p className="mt-3 text-sm text-slate-500">
                   Outdoor Temperature
                 </p>
-
                 <p className="mt-1 text-2xl font-bold">
                   {(liveOutdoorTemp ?? sensorData.outdoorTemp).toFixed(1)}°C
                 </p>
-
                 <p className="mt-2 text-xs text-slate-400">
                   {liveOutdoorTemp !== null
                     ? `${weatherStatus} · Updated ${weatherUpdatedAt}`
@@ -772,18 +729,14 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              {/* Outdoor Humidity */}
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Droplets className="text-sky-500" size={23} />
-
                 <p className="mt-3 text-sm text-slate-500">
                   Outdoor Humidity
                 </p>
-
                 <p className="mt-1 text-2xl font-bold">
                   {(liveOutdoorHumidity ?? sensorData.humidity).toFixed(1)}%
                 </p>
-
                 <p className="mt-2 text-xs text-slate-400">
                   {liveOutdoorHumidity !== null
                     ? `${weatherStatus} · Updated ${weatherUpdatedAt}`
@@ -791,21 +744,13 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              {/* Occupancy */}
               <div className="col-span-2 rounded-2xl border bg-white p-4 shadow-sm sm:col-span-1">
                 <Wind className="text-emerald-600" size={23} />
-
-                <p className="mt-3 text-sm text-slate-500">
-                  Occupancy
-                </p>
-
+                <p className="mt-3 text-sm text-slate-500">Occupancy</p>
                 <p className="mt-1 text-2xl font-bold">
                   {sensorData.occupancy ? "Occupied" : "Empty"}
                 </p>
-
-                <p className="mt-2 text-xs text-slate-400">
-                  Device reading
-                </p>
+                <p className="mt-2 text-xs text-slate-400">Device reading</p>
               </div>
             </section>
 
@@ -816,7 +761,6 @@ export default function DashboardPage() {
                   <h2 className="text-lg font-bold text-[#061A3A]">
                     Virtual Electrical Sensor
                   </h2>
-
                   <p className="mt-1 text-sm text-slate-500">
                     Live readings from the FastAPI simulator
                   </p>
@@ -836,73 +780,38 @@ export default function DashboardPage() {
               {mlSensor ? (
                 <>
                   <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="rounded-2xl bg-slate-50 p-4">
-                      <p className="text-xs text-slate-500">Voltage</p>
-                      <p className="mt-2 text-2xl font-bold">
-                        {mlSensor.voltage_v.toFixed(1)} V
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl bg-slate-50 p-4">
-                      <p className="text-xs text-slate-500">Current</p>
-                      <p className="mt-2 text-2xl font-bold">
-                        {mlSensor.current_a.toFixed(2)} A
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl bg-slate-50 p-4">
-                      <p className="text-xs text-slate-500">Power</p>
-                      <p className="mt-2 text-2xl font-bold">
-                        {mlSensor.power_kw.toFixed(3)} kW
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl bg-slate-50 p-4">
-                      <p className="text-xs text-slate-500">Energy</p>
-                      <p className="mt-2 text-2xl font-bold">
-                        {mlSensor.energy_kwh.toFixed(4)} kWh
-                      </p>
-                    </div>
+                    {[
+                      { label: "Voltage", value: `${mlSensor.voltage_v.toFixed(1)} V` },
+                      { label: "Current", value: `${mlSensor.current_a.toFixed(2)} A` },
+                      { label: "Power", value: `${mlSensor.power_kw.toFixed(3)} kW` },
+                      { label: "Energy", value: `${mlSensor.energy_kwh.toFixed(4)} kWh` },
+                    ].map((item) => (
+                      <div key={item.label} className="rounded-2xl bg-slate-50 p-4">
+                        <p className="text-xs text-slate-500">{item.label}</p>
+                        <p className="mt-2 text-2xl font-bold">{item.value}</p>
+                      </div>
+                    ))}
                   </div>
 
                   <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="rounded-xl bg-sky-50 p-3">
-                      <p className="text-xs text-sky-700">
-                        Indoor temperature
-                      </p>
-                      <p className="mt-1 text-lg font-bold text-sky-900">
-                        {mlSensor.indoor_temp.toFixed(1)}°C
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl bg-amber-50 p-3">
-                      <p className="text-xs text-amber-700">
-                        Outdoor temperature
-                      </p>
-                      <p className="mt-1 text-lg font-bold text-amber-900">
-                        {mlSensor.outdoor_temp.toFixed(1)}°C
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl bg-cyan-50 p-3">
-                      <p className="text-xs text-cyan-700">Humidity</p>
-                      <p className="mt-1 text-lg font-bold text-cyan-900">
-                        {mlSensor.humidity.toFixed(1)}%
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl bg-emerald-50 p-3">
-                      <p className="text-xs text-emerald-700">AC status</p>
-                      <p className="mt-1 text-lg font-bold text-emerald-900">
-                        {mlSensor.ac_status}
-                      </p>
-                    </div>
+                    {[
+                      { label: "Indoor temperature", value: `${mlSensor.indoor_temp.toFixed(1)}°C` },
+                      { label: "Outdoor temperature", value: `${mlSensor.outdoor_temp.toFixed(1)}°C` },
+                      { label: "Humidity", value: `${mlSensor.humidity.toFixed(1)}%` },
+                      { label: "AC status", value: mlSensor.ac_status },
+                    ].map((item) => (
+                      <div key={item.label} className="rounded-xl bg-sky-50 p-3">
+                        <p className="text-xs text-sky-700">{item.label}</p>
+                        <p className="mt-1 text-lg font-bold text-sky-900">
+                          {item.value}
+                        </p>
+                      </div>
+                    ))}
                   </div>
 
                   <p className="mt-4 text-xs text-slate-400">
                     Power factor: {mlSensor.power_factor.toFixed(2)} ·
-                    Setpoint: {mlSensor.setpoint.toFixed(1)}°C · Updates
-                    every 3 seconds
+                    Setpoint: {mlSensor.setpoint.toFixed(1)}°C · Updates every 3 seconds
                   </p>
                 </>
               ) : (
@@ -913,12 +822,11 @@ export default function DashboardPage() {
               )}
 
               <p className="mt-3 text-xs text-slate-400">
-                Demonstration data generated by a software simulator; not
-                measured from physical AC hardware.
+                Demonstration data generated by a software simulator; not measured from physical AC hardware.
               </p>
             </section>
 
-            {/* Energy Usage */}
+            {/* Device Energy Usage */}
             <section className="grid gap-4 md:grid-cols-2">
               <div className="rounded-3xl border bg-white p-5 shadow-sm sm:p-6">
                 <div className="flex items-center gap-2">
@@ -939,74 +847,115 @@ export default function DashboardPage() {
                 </span>
 
                 <p className="mt-3 text-xs text-slate-400">
-                  Device-reported energy. Estimated cost assumes ₹8 per
-                  unit.
+                  Device-reported energy. Estimated cost assumes ₹8 per unit.
                 </p>
               </div>
 
+              {/* Dynamic Monthly Budget */}
               <div className="rounded-3xl bg-white p-5 shadow-sm sm:p-6">
                 <h2 className="font-bold">Monthly Energy Budget</h2>
 
-                <div className="mt-5 flex items-end justify-between">
-                  <p className="text-3xl font-bold">72 / 100</p>
-                  <p className="text-sm font-semibold text-emerald-600">
-                    72% used
+                <div className="mt-5 flex items-end justify-between gap-2">
+                  <p className="text-3xl font-bold">
+                    {energy.monthlyUsedKwh !== null
+                      ? energy.monthlyUsedKwh.toFixed(2)
+                      : "--"}{" "}
+                    / {energy.monthlyBudgetKwh}
+                  </p>
+
+                  <p
+                    className={`text-sm font-semibold ${
+                      energy.budgetAtRisk
+                        ? "text-amber-600"
+                        : "text-emerald-600"
+                    }`}
+                  >
+                    {energy.budgetAtRisk ? "Budget at risk" : "Budget status"}
                   </p>
                 </div>
 
-                <p className="text-sm text-slate-500">kWh consumed</p>
+                <p className="text-sm text-slate-500">kWh consumed this month</p>
 
                 <div className="mt-5 h-3 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full w-[72%] rounded-full bg-emerald-500" />
+                  <div
+                    className={`h-full rounded-full ${
+                      energy.budgetAtRisk ? "bg-amber-500" : "bg-emerald-500"
+                    }`}
+                    style={{ width: `${energy.budgetProgressPercent}%` }}
+                  />
                 </div>
 
-                <p className="mt-3 text-xs text-slate-400">
-                  Sample monthly budget. Not connected to device energy yet.
+                <p className="mt-3 text-xs text-slate-500">
+                  Projected monthly use:{" "}
+                  {energy.projectedMonthlyKwh !== null
+                    ? `${energy.projectedMonthlyKwh.toFixed(2)} kWh`
+                    : "Waiting for current-month AUTO records"}
+                </p>
+
+                <p className="mt-2 text-xs text-slate-400">
+                  {energy.usageError ||
+                    "Calculated from the current-month AUTO simulator records."}
                 </p>
               </div>
             </section>
 
-            {/* AI Recommendation */}
+            {/* Dynamic Recommendation */}
             <section className="rounded-3xl border border-cyan-100 bg-cyan-50 p-5 sm:p-6">
               <div className="flex items-center gap-2">
                 <Leaf size={22} className="text-emerald-600" />
-
                 <h2 className="font-bold text-[#061A3A]">
-                  AI Energy Recommendation
+                  Adaptive Temperature Recommendation
                 </h2>
               </div>
 
-              <p className="mt-3 text-sm leading-6 text-slate-700">
-                Try setting your AC to 25°C to balance cooling comfort and
-                energy consumption.
+              <p className="mt-4 text-sm text-slate-600">
+                Suggested AC setpoint
               </p>
 
+              <p className="mt-1 text-4xl font-bold text-[#061A3A]">
+                {energy.recommendedTemperature}°C
+              </p>
+
+              <p className="mt-3 text-sm leading-6 text-slate-700">
+                {energy.reason}
+              </p>
+
+              <p className="mt-2 text-xs text-slate-500">
+                Your saved comfort range: {energy.preferences.minTemp}°C–
+                {energy.preferences.maxTemp}°C
+              </p>
+
+              <button
+                onClick={() => updateTemperature(energy.recommendedTemperature)}
+                disabled={
+                  !connected ||
+                  energy.recommendedTemperature === temperature
+                }
+                className="mt-4 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Apply Recommendation
+              </button>
+
               <p className="mt-3 text-xs text-slate-500">
-                Example recommendation only. Intelligent AI control is not
-                connected yet.
+                This is a budget-aware rule-based suggestion using saved
+                preferences and available energy records. The trained ML
+                temperature forecast is shown separately in Control.
               </p>
 
               <button
                 onClick={() => setActiveTab("Control")}
-                className="mt-4 flex items-center gap-2 text-sm font-bold text-cyan-700"
+                className="mt-3 flex items-center gap-2 text-sm font-bold text-cyan-700"
               >
-                Explore AI Control
+                Explore Control
                 <ChevronRight size={17} />
               </button>
             </section>
           </div>
         )}
 
-        {/* ANALYTICS PAGE */}
         {activeTab === "Analytics" && <AnalyticsSection />}
-
-        {/* CONTROL PAGE */}
         {activeTab === "Control" && <ControlSection />}
-
-        {/* SAVINGS PAGE */}
         {activeTab === "Savings" && <SavingsSection />}
-
-        {/* SETTINGS PAGE */}
         {activeTab === "Settings" && <SettingsSection />}
       </div>
 
