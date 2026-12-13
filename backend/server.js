@@ -36,6 +36,58 @@ app.use("/api/device", deviceRoutes);
 
 const virtualAC = new Map();
 
+// ========================================
+// LIVE DELHI OUTDOOR WEATHER
+// ========================================
+
+let weatherCache = {
+    temperature: 35,
+    humidity: 45,
+    updatedAt: 0
+};
+
+async function getOutdoorWeather() {
+    const now = Date.now();
+
+    // Reuse cached weather for 5 minutes
+    if (now - weatherCache.updatedAt < 5 * 60 * 1000) {
+        return weatherCache;
+    }
+
+    try {
+        const url =
+            "https://api.open-meteo.com/v1/forecast?latitude=28.6139&longitude=77.2090&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FKolkata";
+
+        const response = await fetch(url, {
+            signal: AbortSignal.timeout(5000)
+        });
+
+        if (!response.ok) {
+            throw new Error(`Weather API returned ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        const temperature = Number(data.current?.temperature_2m);
+        const humidity = Number(data.current?.relative_humidity_2m);
+
+        if (Number.isFinite(temperature)) {
+            weatherCache.temperature = temperature;
+        }
+
+        if (Number.isFinite(humidity)) {
+            weatherCache.humidity = humidity;
+        }
+
+        weatherCache.updatedAt = now;
+
+    } catch (error) {
+        console.error("Outdoor weather error:", error.message);
+        // Continue using the last cached reading if weather is unavailable.
+    }
+
+    return weatherCache;
+}
 function createVirtualAC() {
     return {
         roomTemp: 30,
@@ -101,6 +153,11 @@ function applyAutoControl(state) {
 // SAVE MODE-WISE DAILY ENERGY IN NEON
 // ========================================
 
+// ========================================
+// GET LIVE SIMULATED SENSOR DATA
+// REALISTIC TEMPERATURE + DAILY ENERGY SAVE
+// ========================================
+
 app.get(
     "/api/simulation/live",
     authenticateToken,
@@ -115,16 +172,26 @@ app.get(
                 state = createVirtualAC();
             }
 
+            // Get live outdoor weather
+            const outdoorWeather = await getOutdoorWeather();
+            const outdoorTemp = outdoorWeather.temperature;
+            const outdoorHumidity = outdoorWeather.humidity;
+
+            // Calculate elapsed simulation time
             const elapsedSeconds = Math.min(
                 Math.max((now - state.lastUpdate) / 1000, 0),
                 10
             );
 
+            // Apply AUTO / MANUAL / BASELINE settings
             applyAutoControl(state);
 
-            // Compressor hysteresis
+            // ========================================
+            // COMPRESSOR HYSTERESIS
+            // ========================================
+
             if (state.compressor) {
-                if (state.roomTemp <= state.setpoint - 0.5) {
+                if (state.roomTemp <= state.setpoint) {
                     state.compressor = false;
                 }
             } else {
@@ -133,22 +200,44 @@ app.get(
                 }
             }
 
-            // Simulated room temperature
+            // ========================================
+            // REALISTIC ROOM TEMPERATURE SIMULATION
+            // ========================================
+
             if (state.compressor) {
-                state.roomTemp -= 0.025 * elapsedSeconds;
+
+                // AC cools the room toward the setpoint
+                const coolingRate = 0.018;
+
+                state.roomTemp = Math.max(
+                    state.setpoint - 0.2,
+                    state.roomTemp - coolingRate * elapsedSeconds
+                );
+
             } else {
-                state.roomTemp += 0.008 * elapsedSeconds;
+
+                // Without cooling, room gradually moves
+                // toward the outdoor temperature
+                const heatTransferRate = 0.0015;
+
+                state.roomTemp +=
+                    (outdoorTemp - state.roomTemp) *
+                    heatTransferRate *
+                    elapsedSeconds;
             }
 
+            // Keep simulation within sensible limits
             state.roomTemp = Math.max(
-                20,
-                Math.min(38, state.roomTemp)
+                16,
+                Math.min(45, state.roomTemp)
             );
 
-            // Simulated AC power
+            // ========================================
+            // SIMULATED AC POWER
+            // ========================================
+
             const powerKw = state.compressor ? 0.9 : 0.05;
 
-            // Energy increment in kWh
             const deltaKwh =
                 powerKw * elapsedSeconds / 3600;
 
@@ -157,7 +246,10 @@ app.get(
 
             virtualAC.set(userId, state);
 
-            // Date according to Indian timezone
+            // ========================================
+            // INDIAN DATE
+            // ========================================
+
             const readingDate = new Intl.DateTimeFormat("en-CA", {
                 timeZone: "Asia/Kolkata",
                 year: "numeric",
@@ -165,7 +257,10 @@ app.get(
                 day: "2-digit"
             }).format(new Date());
 
-            // Save energy separately for each operating mode
+            // ========================================
+            // SAVE MODE-WISE DAILY ENERGY IN NEON
+            // ========================================
+
             let dailyEnergySaved = false;
 
             try {
@@ -205,7 +300,10 @@ app.get(
                 );
             }
 
-            // Normalize device reading
+            // ========================================
+            // NORMALIZE DEVICE READING
+            // ========================================
+
             const device = normalizeDeviceReading({
                 device_id: "AC_SIM_001",
                 source: "simulation",
@@ -215,18 +313,28 @@ app.get(
                     indoor_temperature_c: Number(
                         state.roomTemp.toFixed(2)
                     ),
-                    outdoor_temperature_c: null,
-                    humidity_percent: state.humidity,
+
+                    outdoor_temperature_c: Number(
+                        outdoorTemp.toFixed(2)
+                    ),
+
+                    humidity_percent: Number(
+                        outdoorHumidity.toFixed(2)
+                    ),
+
                     occupancy: state.occupancy
                 },
 
                 electrical: {
                     voltage_v: 230,
+
                     current_a: Number(
                         ((powerKw * 1000) / (230 * 0.95)).toFixed(2)
                     ),
+
                     power_factor: 0.95,
                     power_kw: powerKw,
+
                     energy_kwh: Number(
                         state.energyKwh.toFixed(4)
                     )
@@ -239,17 +347,36 @@ app.get(
                 }
             });
 
+            // ========================================
+            // API RESPONSE
+            // ========================================
+
             return res.json({
                 success: true,
                 source: "SIMULATED_VIRTUAL_ESP32",
                 daily_energy_saved: dailyEnergySaved,
+
                 device,
 
                 sensors: {
                     temperature_c: Number(
                         state.roomTemp.toFixed(2)
                     ),
+
+                    indoor_temperature_c: Number(
+                        state.roomTemp.toFixed(2)
+                    ),
+
+                    outdoor_temperature_c: Number(
+                        outdoorTemp.toFixed(2)
+                    ),
+
                     humidity_percent: state.humidity,
+
+                    outdoor_humidity_percent: Number(
+                        outdoorHumidity.toFixed(2)
+                    ),
+
                     occupancy: state.occupancy
                 },
 
@@ -257,12 +384,29 @@ app.get(
                     mode: state.mode,
                     setpoint_c: state.setpoint,
                     preferred_setpoint_c: state.preferredSetpoint,
-                    auto_adjustment_reason: state.autoAdjustmentReason,
+
+                    auto_adjustment_reason:
+                        state.autoAdjustmentReason,
+
                     compressor_on: state.compressor,
                     power_kw: powerKw,
+
                     energy_kwh: Number(
                         state.energyKwh.toFixed(4)
                     )
+                },
+
+                weather: {
+                    source: "Open-Meteo",
+                    outdoor_temperature_c: Number(
+                        outdoorTemp.toFixed(2)
+                    ),
+                    outdoor_humidity_percent: Number(
+                        outdoorHumidity.toFixed(2)
+                    ),
+                    updated_at: new Date(
+                        weatherCache.updatedAt
+                    ).toISOString()
                 },
 
                 timestamp: new Date().toISOString()
@@ -987,7 +1131,7 @@ app.get("/api/db-test", async (req, res) => {
         });
 
     } catch (error) {
-        console.error(error);
+        console.error("DATABASE ERROR:", error.message, error.code);
 
         res.status(500).json({
             success: false,

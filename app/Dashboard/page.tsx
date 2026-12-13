@@ -78,6 +78,13 @@ type VirtualSensorData = {
   setpoint: number;
 };
 
+type WeatherData = {
+  current: {
+    temperature_2m: number;
+    relative_humidity_2m: number;
+  };
+};
+
 const DEVICE_ID = "ESP32_AC_001";
 
 const ML_API_BASE_URL = (
@@ -95,6 +102,14 @@ export default function DashboardPage() {
   const [mlSensorError, setMlSensorError] = useState("");
 
   const [temperature, setTemperature] = useState(24);
+
+  // Live Delhi outdoor weather
+  const [liveOutdoorTemp, setLiveOutdoorTemp] = useState<number | null>(null);
+  const [liveOutdoorHumidity, setLiveOutdoorHumidity] = useState<number | null>(null);
+  const [weatherStatus, setWeatherStatus] = useState(
+    "Loading live weather..."
+  );
+  const [weatherUpdatedAt, setWeatherUpdatedAt] = useState("");
 
   const [sensorData, setSensorData] = useState<SensorData>({
     roomTemp: 30,
@@ -166,7 +181,7 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Fetch live device readings from Node.js backend
+  // Fetch device readings from Node.js backend
   useEffect(() => {
     let isMounted = true;
 
@@ -241,7 +256,64 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Fetch live readings from separate FastAPI virtual sensor
+  // Fetch live outdoor temperature and humidity for Delhi
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchOutdoorWeather = async () => {
+      try {
+        const url =
+          "https://api.open-meteo.com/v1/forecast?latitude=28.6139&longitude=77.2090&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FKolkata";
+
+        const response = await fetch(url, {
+          cache: "no-store",
+        });
+
+        if (!response.ok) {
+          throw new Error("Weather service unavailable");
+        }
+
+        const data: WeatherData = await response.json();
+
+        const temp = Number(data.current?.temperature_2m);
+        const humidity = Number(data.current?.relative_humidity_2m);
+
+        if (
+          !Number.isFinite(temp) ||
+          !Number.isFinite(humidity)
+        ) {
+          throw new Error("Invalid weather readings");
+        }
+
+        if (isMounted) {
+          setLiveOutdoorTemp(temp);
+          setLiveOutdoorHumidity(humidity);
+          setWeatherStatus("Live weather · Delhi");
+          setWeatherUpdatedAt(new Date().toLocaleTimeString());
+        }
+      } catch (error) {
+        console.error("Outdoor weather error:", error);
+
+        if (isMounted) {
+          setWeatherStatus("Weather unavailable");
+        }
+      }
+    };
+
+    fetchOutdoorWeather();
+
+    const interval = setInterval(
+      fetchOutdoorWeather,
+      5 * 60 * 1000
+    );
+
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Fetch readings from separate FastAPI virtual sensor
   useEffect(() => {
     let isMounted = true;
 
@@ -287,7 +359,7 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Update AC temperature through the existing simulator endpoint
+  // Update AC temperature
   const updateTemperature = async (newTemperature: number) => {
     if (newTemperature < 18 || newTemperature > 30) {
       return;
@@ -600,12 +672,12 @@ export default function DashboardPage() {
                   </p>
                 </div>
 
-                {/* Room Temperature */}
+                {/* Indoor Temperature */}
                 <div className="rounded-2xl bg-slate-50 p-5">
                   <div className="flex items-center gap-2 text-slate-600">
                     <Wind size={20} />
                     <p className="text-sm font-medium">
-                      Room Temperature
+                      Indoor Temperature
                     </p>
                   </div>
 
@@ -614,7 +686,7 @@ export default function DashboardPage() {
                   </p>
 
                   <p className="mt-3 text-xs text-slate-500">
-                    Latest device sensor reading
+                    Simulated indoor sensor reading
                   </p>
                 </div>
               </div>
@@ -681,34 +753,56 @@ export default function DashboardPage() {
 
             {/* Environment */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {/* Outdoor Temperature */}
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Sun className="text-amber-500" size={23} />
-                <p className="mt-3 text-sm text-slate-500">Outdoor</p>
-                <p className="mt-1 text-2xl font-bold">
-                  {sensorData.outdoorTemp.toFixed(1)}°C
+
+                <p className="mt-3 text-sm text-slate-500">
+                  Outdoor Temperature
                 </p>
+
+                <p className="mt-1 text-2xl font-bold">
+                  {(liveOutdoorTemp ?? sensorData.outdoorTemp).toFixed(1)}°C
+                </p>
+
                 <p className="mt-2 text-xs text-slate-400">
-                  Device reading
+                  {liveOutdoorTemp !== null
+                    ? `${weatherStatus} · Updated ${weatherUpdatedAt}`
+                    : "Simulator fallback · Live weather unavailable"}
                 </p>
               </div>
 
+              {/* Outdoor Humidity */}
               <div className="rounded-2xl border bg-white p-4 shadow-sm">
                 <Droplets className="text-sky-500" size={23} />
-                <p className="mt-3 text-sm text-slate-500">Humidity</p>
-                <p className="mt-1 text-2xl font-bold">
-                  {sensorData.humidity.toFixed(1)}%
+
+                <p className="mt-3 text-sm text-slate-500">
+                  Outdoor Humidity
                 </p>
+
+                <p className="mt-1 text-2xl font-bold">
+                  {(liveOutdoorHumidity ?? sensorData.humidity).toFixed(1)}%
+                </p>
+
                 <p className="mt-2 text-xs text-slate-400">
-                  Device reading
+                  {liveOutdoorHumidity !== null
+                    ? `${weatherStatus} · Updated ${weatherUpdatedAt}`
+                    : "Simulator fallback · Live weather unavailable"}
                 </p>
               </div>
 
+              {/* Occupancy */}
               <div className="col-span-2 rounded-2xl border bg-white p-4 shadow-sm sm:col-span-1">
                 <Wind className="text-emerald-600" size={23} />
-                <p className="mt-3 text-sm text-slate-500">Occupancy</p>
+
+                <p className="mt-3 text-sm text-slate-500">
+                  Occupancy
+                </p>
+
                 <p className="mt-1 text-2xl font-bold">
                   {sensorData.occupancy ? "Occupied" : "Empty"}
                 </p>
+
                 <p className="mt-2 text-xs text-slate-400">
                   Device reading
                 </p>

@@ -27,9 +27,16 @@ type DailyComparison = {
 };
 
 const DEFAULT_TARIFF = 8;
+const TARIFF_KEY = "smart_ac_electricity_tariff";
 
-function formatNumber(value: number, digits = 3) {
-  return Number(value.toFixed(digits)).toString();
+function formatNumber(value: number, digits = 2) {
+  return Number.isFinite(value) ? value.toFixed(digits) : "0.00";
+}
+
+function getLocalDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
 }
 
 export default function SavingsSection() {
@@ -37,6 +44,21 @@ export default function SavingsSection() {
   const [tariff, setTariff] = useState(DEFAULT_TARIFF);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedTariff = localStorage.getItem(TARIFF_KEY);
+      if (savedTariff !== null) {
+        const parsed = Number(savedTariff);
+        if (Number.isFinite(parsed) && parsed >= 0) {
+          setTariff(parsed);
+        }
+      }
+    } catch {
+      // Keep the default tariff if browser storage is unavailable.
+    }
+  }, []);
 
   const fetchComparison = useCallback(async () => {
     try {
@@ -52,21 +74,33 @@ export default function SavingsSection() {
         }
       );
 
-      if (!response.ok) {
-        throw new Error(`Unable to load comparison (${response.status})`);
+      if (response.status === 401) {
+        window.location.replace("/Login");
+        return;
       }
 
       const result = await response.json();
 
-      const rows = Array.isArray(result)
-        ? result
-        : result.data || result.rows || result.readings || [];
-
-      if (!Array.isArray(rows)) {
-        throw new Error("Unexpected comparison API response.");
+      if (!response.ok || result.success === false) {
+        throw new Error(
+          result.message || `Unable to load comparison (${response.status})`
+        );
       }
 
+      const rows = Array.isArray(result)
+        ? result
+        : Array.isArray(result.records)
+          ? result.records
+          : Array.isArray(result.data)
+            ? result.data
+            : Array.isArray(result.rows)
+              ? result.rows
+              : Array.isArray(result.readings)
+                ? result.readings
+                : [];
+
       setRecords(rows);
+      setLastUpdated(new Date());
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to load savings data."
@@ -78,7 +112,6 @@ export default function SavingsSection() {
 
   useEffect(() => {
     fetchComparison();
-
     const interval = setInterval(fetchComparison, 30000);
     return () => clearInterval(interval);
   }, [fetchComparison]);
@@ -87,7 +120,14 @@ export default function SavingsSection() {
     const grouped = new Map<string, DailyComparison>();
 
     records.forEach((record) => {
+      if (!record.reading_date) return;
+
       const date = String(record.reading_date).slice(0, 10);
+      const energy = Number(record.energy_kwh);
+
+      if (!Number.isFinite(energy) || energy < 0) return;
+      if (record.operating_mode !== "AUTO" &&
+          record.operating_mode !== "BASELINE") return;
 
       if (!grouped.has(date)) {
         grouped.set(date, {
@@ -99,13 +139,10 @@ export default function SavingsSection() {
       }
 
       const item = grouped.get(date)!;
-      const energy = Number(record.energy_kwh) || 0;
 
       if (record.operating_mode === "AUTO") {
         item.auto += energy;
-      }
-
-      if (record.operating_mode === "BASELINE") {
+      } else {
         item.baseline += energy;
       }
     });
@@ -120,7 +157,7 @@ export default function SavingsSection() {
 
   const totals = useMemo(() => {
     const now = new Date();
-    const currentMonth = now.toISOString().slice(0, 7);
+    const currentMonth = getLocalDateKey(now);
     const currentYear = String(now.getFullYear());
 
     const monthly = dailyData.filter((item) =>
@@ -131,8 +168,10 @@ export default function SavingsSection() {
       item.date.startsWith(currentYear)
     );
 
-    const sum = (items: DailyComparison[], key: "auto" | "baseline" | "saved") =>
-      items.reduce((total, item) => total + item[key], 0);
+    const sum = (
+      items: DailyComparison[],
+      key: "auto" | "baseline" | "saved"
+    ) => items.reduce((total, item) => total + item[key], 0);
 
     const monthAuto = sum(monthly, "auto");
     const monthBaseline = sum(monthly, "baseline");
@@ -155,6 +194,9 @@ export default function SavingsSection() {
         monthBaseline > 0
           ? (monthSaved / monthBaseline) * 100
           : 0,
+      matchingDays: monthly.filter(
+        (item) => item.auto > 0 && item.baseline > 0
+      ).length,
     };
   }, [dailyData, tariff]);
 
@@ -167,6 +209,18 @@ export default function SavingsSection() {
     0.001
   );
 
+  const updateTariff = (value: number) => {
+    if (!Number.isFinite(value) || value < 0 || value > 1000) return;
+
+    setTariff(value);
+
+    try {
+      localStorage.setItem(TARIFF_KEY, String(value));
+    } catch {
+      setError("Tariff could not be saved in this browser.");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -177,6 +231,11 @@ export default function SavingsSection() {
           <p className="mt-1 text-sm text-slate-500">
             Compare automatic cooling with fixed baseline cooling.
           </p>
+          {lastUpdated && (
+            <p className="mt-1 text-xs text-slate-400">
+              Updated: {lastUpdated.toLocaleTimeString()}
+            </p>
+          )}
         </div>
 
         <button
@@ -206,42 +265,51 @@ export default function SavingsSection() {
               Net energy saved this month
             </p>
             <h2 className="mt-1 text-3xl font-bold text-[#061A3A]">
-              {loading ? "..." : formatNumber(totals.monthSaved)}{" "}
-              <span className="text-lg">kWh</span>
+              {loading ? "..." : formatNumber(totals.monthSaved, 3)}
+              <span className="text-lg"> kWh</span>
             </h2>
           </div>
         </div>
 
         <div className="mt-5 grid grid-cols-1 gap-4 border-t border-emerald-100 pt-4 sm:grid-cols-2">
           <div>
-            <p className="text-xs text-slate-500">Estimated cost saved</p>
+            <p className="text-xs text-slate-500">Estimated cost difference</p>
             <p className="mt-1 flex items-center text-xl font-bold text-[#061A3A]">
               <IndianRupee className="h-5 w-5" />
-              {formatNumber(totals.monthMoney, 2)}
+              {formatNumber(totals.monthMoney)}
             </p>
           </div>
 
           <div>
             <p className="text-xs text-slate-500">Energy reduction</p>
-            <p className="mt-1 text-xl font-bold text-emerald-700">
+            <p className={`mt-1 text-xl font-bold ${
+              totals.percentage >= 0 ? "text-emerald-700" : "text-red-600"
+            }`}>
               {formatNumber(totals.percentage, 1)}%
             </p>
           </div>
         </div>
+
+        {!loading && totals.monthSaved < 0 && (
+          <p className="mt-3 text-xs text-amber-800">
+            AUTO consumed more energy than BASELINE during the recorded
+            comparison period.
+          </p>
+        )}
       </section>
 
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-sm text-slate-500">AUTO consumption</p>
+          <p className="text-sm text-slate-500">AUTO consumption this month</p>
           <p className="mt-2 text-2xl font-bold text-[#061A3A]">
-            {formatNumber(totals.monthAuto)} kWh
+            {formatNumber(totals.monthAuto, 3)} kWh
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-sm text-slate-500">BASELINE consumption</p>
+          <p className="text-sm text-slate-500">BASELINE consumption this month</p>
           <p className="mt-2 text-2xl font-bold text-[#061A3A]">
-            {formatNumber(totals.monthBaseline)} kWh
+            {formatNumber(totals.monthBaseline, 3)} kWh
           </p>
         </div>
       </section>
@@ -290,7 +358,7 @@ export default function SavingsSection() {
                       />
                     </div>
                     <span className="w-20 text-right text-xs font-semibold">
-                      {formatNumber(item.auto)} kWh
+                      {formatNumber(item.auto, 3)} kWh
                     </span>
                   </div>
 
@@ -307,13 +375,15 @@ export default function SavingsSection() {
                       />
                     </div>
                     <span className="w-20 text-right text-xs font-semibold">
-                      {formatNumber(item.baseline)} kWh
+                      {formatNumber(item.baseline, 3)} kWh
                     </span>
                   </div>
                 </div>
 
-                <p className="mt-2 text-xs text-emerald-700">
-                  Difference: {formatNumber(item.saved)} kWh
+                <p className={`mt-2 text-xs ${
+                  item.saved >= 0 ? "text-emerald-700" : "text-red-600"
+                }`}>
+                  Difference: {formatNumber(item.saved, 3)} kWh
                 </p>
               </div>
             ))}
@@ -331,22 +401,22 @@ export default function SavingsSection() {
 
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
-            <p className="text-sm text-slate-500">This month's savings</p>
+            <p className="text-sm text-slate-500">This month's difference</p>
             <p className="mt-1 text-xl font-bold text-[#061A3A]">
-              {formatNumber(totals.monthSaved)} kWh
+              {formatNumber(totals.monthSaved, 3)} kWh
             </p>
             <p className="text-xs text-slate-500">
-              Estimated ₹{formatNumber(totals.monthMoney, 2)}
+              Estimated ₹{formatNumber(totals.monthMoney)}
             </p>
           </div>
 
           <div>
-            <p className="text-sm text-slate-500">Year-to-date savings</p>
+            <p className="text-sm text-slate-500">Year-to-date difference</p>
             <p className="mt-1 text-xl font-bold text-[#061A3A]">
-              {formatNumber(totals.yearSaved)} kWh
+              {formatNumber(totals.yearSaved, 3)} kWh
             </p>
             <p className="text-xs text-slate-500">
-              Estimated ₹{formatNumber(totals.yearMoney, 2)}
+              Estimated ₹{formatNumber(totals.yearMoney)}
             </p>
           </div>
         </div>
@@ -355,9 +425,7 @@ export default function SavingsSection() {
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <div className="flex items-center gap-2">
           <Zap className="h-5 w-5 text-amber-500" />
-          <h2 className="font-bold text-[#061A3A]">
-            Electricity Tariff
-          </h2>
+          <h2 className="font-bold text-[#061A3A]">Electricity Tariff</h2>
         </div>
 
         <p className="mt-1 text-xs text-slate-500">
@@ -369,9 +437,10 @@ export default function SavingsSection() {
           <input
             type="number"
             min="0"
+            max="1000"
             step="0.1"
             value={tariff}
-            onChange={(e) => setTariff(Math.max(0, Number(e.target.value)))}
+            onChange={(e) => updateTariff(Number(e.target.value))}
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500"
           />
           <span className="whitespace-nowrap text-sm text-slate-500">
@@ -381,9 +450,10 @@ export default function SavingsSection() {
       </section>
 
       <p className="text-center text-xs text-slate-400">
-        Savings are calculated from simulated energy readings, not verified
-        real-world AC meter measurements. Year-to-date figures are not future
-        projections.
+        Savings are calculated from recorded simulated energy readings, not
+        verified physical AC meter measurements. Negative values indicate
+        higher AUTO consumption. Year-to-date values are recorded differences,
+        not future projections.
       </p>
     </div>
   );
